@@ -486,7 +486,7 @@ class CoreTelephonyController : NSObject, CoreTelephonyClientDataDelegateInterna
     /// qosFlows 为空说明运营商没有下发专用承载，当前走默认承载
     @available(iOS 13.0, *)
     func getDeviceQoSFlows() throws -> [CTCellularQoSFlow] {
-        guard let status = try coreTelephonyClient.getInternetConnectionStateSync() else { return [] }
+        let status: CTDataConnectionStatus = try coreTelephonyClient.getInternetConnectionStateSync()
         if let flows = status.qosFlows as? [CTCellularQoSFlow] {
             return flows
         }
