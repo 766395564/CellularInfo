@@ -481,6 +481,27 @@ class CoreTelephonyController : NSObject, CoreTelephonyClientDataDelegateInterna
         return try coreTelephonyClient.getInternetConnectionStateSync()
     }
     
+    /// 获取当前数据连接的 QoS 流列表
+    /// 每条流包含 5QI/QCI（优先级）、上下行保证速率（GBR）、Bearer 等
+    /// qosFlows 为空说明运营商没有下发专用承载，当前走默认承载
+    @available(iOS 13.0, *)
+    func getDeviceQoSFlows() throws -> [CTCellularQoSFlow] {
+        guard let status = try coreTelephonyClient.getInternetConnectionStateSync() else { return [] }
+        if let flows = status.qosFlows as? [CTCellularQoSFlow] {
+            return flows
+        }
+        return []
+    }
+
+    /// 获取当前蜂窝数据卡所在的卡槽（1 或 2），无数据卡时返回 nil
+    func getCurrentDataSlotID() -> Int? {
+        if let context = try? coreTelephonyClient.getPreferredDataSubscriptionContextSync() {
+            let slot = Int(context.slotID)
+            return slot > 0 ? slot : nil
+        }
+        return nil
+    }
+
     /// 获取设备的蜂窝网络状态的实例
     /// 与 getDataStatus 类似 getDataStatus这个需要传context获取某个卡槽的
     @available(iOS 13.0, *)

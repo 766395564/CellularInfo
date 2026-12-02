@@ -202,6 +202,10 @@ enum CoreTelephonyRAWItemID {
     static let firmwareUpdateInfo = 722
     static let priVersion = 723
     static let enhancedVoiceLinkQualityMetric = 724
+    static let qosFlowCount = 725
+    static let qosDataSlot = 726
+    static let qosFlowItem = 727
+    static let qosTotalGuaranteed = 728
 }
 
 // 设备信息的ID

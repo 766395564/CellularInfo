@@ -5645,6 +5645,9 @@ class CellularDataController {
             
             // 整合数据
             deviceInfoGroup.append(cellularStatusGroup)
+            if let qosGroup = getDeviceQoSInfoGroup() { // QoS 签约信息(优先级/保证速率)
+                deviceInfoGroup.append(qosGroup)
+            }
             deviceInfoGroup.append(modemIdentifiersGroup)
             
             if experimentalFeatures {
@@ -5675,10 +5678,128 @@ class CellularDataController {
         deviceBaseUnderlyingInfoGroup.addItem(getDeviceSavedICCIDList()) // 已保存的SIM卡记录(ICCID)
         deviceBaseUnderlyingInfoGroup.addItemIfPresent(getDeviceShouldShowBrandedCallingInfo()) // 显示品牌信息
         deviceBaseUnderlyingInfoGroup.addItemIfPresent(getDeviceFirmwareUpdateInfo()) // 固件升级信息
-        
+
         return deviceBaseUnderlyingInfoGroup
     }
     
+    /// 把 3GPP 的 kbps 数值格式化成易读文本
+    private func formatBitRate(_ kbps: Double) -> String {
+        if kbps <= 0 { return "0 kbps" }
+        if kbps >= 1000 {
+            return String(format: "%.2f Mbps", kbps / 1000.0)
+        }
+        return String(format: "%.0f kbps", kbps)
+    }
+
+    /// 获取 QoS 签约信息组（签约速率 / 优先级）
+    /// 数据来源: CTDataConnectionStatus.qosFlows -> CTCellularQoSFlow -> CTQoS(qci / bitRateMax / bitRateMin / gbr)
+    func getDeviceQoSInfoGroup() -> InfoItemGroup? {
+        guard coreTelephonyController.getDeviceSupportsCellular() else { return nil }
+        guard #available(iOS 13.0, *) else { return nil }
+
+        let qosGroup = InfoItemGroup(id: CellularDataItemGroupID.deviceCellularInfo)
+        qosGroup.titleText = NSLocalizedString("QoSSigningInfo", comment: "")
+
+        // 当前蜂窝数据卡
+        if let slotID = coreTelephonyController.getCurrentDataSlotID() {
+            qosGroup.addItem(InfoItem(
+                id: CoreTelephonyRAWItemID.qosDataSlot,
+                text: String.localizedStringWithFormat(NSLocalizedString("QoSDataSlot", comment: ""), slotID)
+            ))
+        }
+
+        let flows: [CTCellularQoSFlow]
+        do {
+            flows = try coreTelephonyController.getDeviceQoSFlows()
+        } catch {
+            qosGroup.addItem(InfoItem(
+                id: CoreTelephonyRAWItemID.qosFlowCount,
+                text: NSLocalizedString("QoSUnavailable", comment: ""),
+                hintText: NSLocalizedString("QoSUnavailableHint", comment: "")
+            ))
+            return qosGroup
+        }
+
+        qosGroup.addItem(InfoItem(
+            id: CoreTelephonyRAWItemID.qosFlowCount,
+            text: String.localizedStringWithFormat(NSLocalizedString("QoSFlowCount", comment: ""), flows.count),
+            hintText: NSLocalizedString("QoSFlowCountHint", comment: "")
+        ))
+
+        if flows.isEmpty {
+            qosGroup.addItem(InfoItem(
+                id: CoreTelephonyRAWItemID.qosFlowItem,
+                text: NSLocalizedString("QoSNoFlows", comment: ""),
+                hintText: NSLocalizedString("QoSNoFlowsHint", comment: "")
+            ))
+            return qosGroup
+        }
+
+        var totalDown: Double = 0
+        var totalUp: Double = 0
+        var hasGBR = false
+
+        for (index, flow) in flows.enumerated() {
+            let rx = flow.rxQos   // 下行
+            let tx = flow.txQos   // 上行
+            let is5G = (flow.is5G?.boolValue ?? false)
+            let bearerID = flow.bearerId
+
+            let title = String.localizedStringWithFormat(
+                NSLocalizedString("QoSFlowTitle", comment: ""),
+                index + 1, Int(bearerID), is5G ? "5G" : "LTE"
+            )
+
+            let qciNumber = rx?.qci ?? tx?.qci
+            let qciValue: String
+            if let qci = qciNumber {
+                qciValue = String(qci.intValue)
+            } else {
+                qciValue = NSLocalizedString("Unknown", comment: "")
+            }
+            let priorityText = String.localizedStringWithFormat(NSLocalizedString("QoSPriority", comment: ""), qciValue)
+
+            var rateParts: [String] = []
+            if let downMax = rx?.bitRateMax?.doubleValue, downMax > 0 {
+                rateParts.append("↓ " + formatBitRate(downMax))
+                totalDown += downMax
+            }
+            if let upMax = tx?.bitRateMax?.doubleValue, upMax > 0 {
+                rateParts.append("↑ " + formatBitRate(upMax))
+                totalUp += upMax
+            }
+            let gbrFlag = (rx?.gbr?.boolValue ?? false) || (tx?.gbr?.boolValue ?? false)
+            if gbrFlag { hasGBR = true }
+
+            let rateText = rateParts.isEmpty ? NSLocalizedString("QoSBestEffort", comment: "") : rateParts.joined(separator: "  ")
+
+            qosGroup.addItem(InfoItem(
+                id: CoreTelephonyRAWItemID.qosFlowItem,
+                text: title,
+                detailText: priorityText + " · " + rateText,
+                hintText: gbrFlag ? NSLocalizedString("QoSGBRFlow", comment: "") : NSLocalizedString("QoSNonGBRFlow", comment: ""),
+                copyable: true
+            ))
+        }
+
+        if totalDown > 0 || totalUp > 0 {
+            qosGroup.addItem(InfoItem(
+                id: CoreTelephonyRAWItemID.qosTotalGuaranteed,
+                text: String.localizedStringWithFormat(
+                    NSLocalizedString("QoSTotalGuaranteed", comment: ""),
+                    formatBitRate(totalDown), formatBitRate(totalUp)
+                ),
+                hintText: NSLocalizedString("QoSTotalGuaranteedHint", comment: "")
+            ))
+        }
+
+        qosGroup.footerText = hasGBR
+            ? NSLocalizedString("QoSFooterGBR", comment: "")
+            : NSLocalizedString("QoSFooterNoGBR", comment: "")
+
+        return qosGroup
+    }
+
     /// 获取卡槽信息组
     func getSlotInfoGroup(slotID: Int, inGroups: Bool) -> [InfoItemGroup]? {
         // 先获取完全的context，如果没获取到就获取不全的context 主要给无权限机器获取不全的信息
